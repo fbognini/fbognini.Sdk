@@ -2,6 +2,7 @@
 using fbognini.Sdk.Handlers;
 using fbognini.Sdk.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Polly;
 using System.Net;
 
@@ -75,6 +76,13 @@ namespace fbognini.Sdk.Extensions
         {
             builder.Services.AddTransient<LoggingHandler>();
             builder.AddHttpMessageHandler<LoggingHandler>();
+
+            return builder;
+        }
+
+        public static IHttpClientBuilder AddLogging(this IHttpClientBuilder builder, LoggingHandlerOptions options)
+        {
+            builder.AddHttpMessageHandler(sp => new LoggingHandler(sp.GetRequiredService<ILogger<LoggingHandler>>(), options));
 
             return builder;
         }

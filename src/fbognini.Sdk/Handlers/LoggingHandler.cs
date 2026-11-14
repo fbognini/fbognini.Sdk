@@ -60,29 +60,38 @@ namespace fbognini.Sdk.Handlers
             System.Net.Mime.MediaTypeNames.Text.Xml,
         };
 
+        private readonly LoggingHandlerOptions _options;
+
         public LoggingHandler(ILogger<LoggingHandler> logger)
+            : this(logger, LoggingHandlerOptions.Default)
+        {
+        }
+
+        public LoggingHandler(ILogger<LoggingHandler> logger, LoggingHandlerOptions options)
         {
             _logger = logger;
+            _options = options;
         }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var minimumLogLevel = GetFromOptions<LogLevel>(request, BaseApiService.MinimumLogLevelName)!;
+            var full = _options.Detail == HttpLogDetail.Full;
 
             var loggingPropertys = new LoggingProperys
             {
                 Sdk = GetFromOptions<string>(request, BaseApiService.SdkOptionName)!,
                 BaseAddress = GetFromOptions<string>(request, BaseApiService.BaseAddressOptionName)!,
                 Method = request.Method.Method,
-                Query = request.RequestUri!.OriginalString,
+                Query = full ? request.RequestUri!.OriginalString : WithoutQueryString(request.RequestUri!.OriginalString),
                 RequestDate = DateTime.UtcNow,
-                RawRequest = await GetRawRequest(request.Content),
-                RequestHeaders = GetHeaders(request.Headers)
+                RawRequest = full ? await GetRawRequest(request.Content) : null,
+                RequestHeaders = full ? GetHeaders(request.Headers) : null,
             };
 
             try
             {
-                if (LogLevel.Information >= minimumLogLevel)
+                if (_options.Calls == HttpLogCalls.All && LogLevel.Information >= minimumLogLevel)
                 {
                     using (_logger.BeginScope(loggingPropertys.ToLoggingDictionary()))
                     {
@@ -103,15 +112,19 @@ namespace fbognini.Sdk.Handlers
                 loggingPropertys.StatusCode = (int)message.StatusCode;
                 loggingPropertys.ContentType = message.Content.Headers.ContentType?.MediaType;
 
-                if (!string.IsNullOrWhiteSpace(loggingPropertys.ContentType) && SerializableContentType.Any(ct => loggingPropertys.ContentType.Contains(ct)))
+                if (ShouldLogResponseBody(message.IsSuccessStatusCode) && !string.IsNullOrWhiteSpace(loggingPropertys.ContentType) && SerializableContentType.Any(ct => loggingPropertys.ContentType.Contains(ct)))
                 {
                     loggingPropertys.RawResponse = await message.Content.ReadAsStringAsync(cancellationToken);
                 }
 
-                loggingPropertys.ResponseHeaders = LoggingHandler.GetHeaders(message.Headers);
+                if (full)
+                {
+                    loggingPropertys.ResponseHeaders = LoggingHandler.GetHeaders(message.Headers);
+                }
 
                 var level = message.IsSuccessStatusCode ? LogLevel.Information : LogLevel.Warning;
-                if (level >= minimumLogLevel)
+                var logged = !message.IsSuccessStatusCode || _options.Calls == HttpLogCalls.All;
+                if (logged && level >= minimumLogLevel)
                 {
                     using (_logger.BeginScope(loggingPropertys.ToLoggingDictionary()))
                     {
@@ -163,6 +176,22 @@ namespace fbognini.Sdk.Handlers
 
                 throw;
             }
+        }
+
+        private bool ShouldLogResponseBody(bool isSuccessStatusCode)
+        {
+            return _options.Detail switch
+            {
+                HttpLogDetail.Full => true,
+                HttpLogDetail.FailureBody => !isSuccessStatusCode,
+                _ => false,
+            };
+        }
+
+        private static string WithoutQueryString(string url)
+        {
+            var index = url.IndexOfAny(new[] { '?', '#' });
+            return index < 0 ? url : url[..index];
         }
 
         private static T? GetFromOptions<T>(HttpRequestMessage request, string key) => request.Options.TryGetValue(new HttpRequestOptionsKey<T>(key), out var sdk) ? sdk : default(T);
