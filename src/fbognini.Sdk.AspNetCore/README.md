@@ -1,1 +1,0 @@
-ASP.NET Core support for fbognini.Sdk.
