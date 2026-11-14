@@ -1,0 +1,3 @@
+[submodule "vendor/conventions"]
+	path = vendor/conventions
+	url = https://github.com/fbognini/fbognini-conventions
