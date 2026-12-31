@@ -31,11 +31,28 @@ namespace fbognini.Sdk.Handlers
 
     public sealed record LoggingHandlerOptions(HttpLogDetail Detail = HttpLogDetail.Full, HttpLogCalls Calls = HttpLogCalls.All)
     {
+        private readonly int? _maxBodyLength;
+
         public static LoggingHandlerOptions Default { get; } = new();
 
         public HttpLogHeaders Headers { get; init; } = HttpLogHeaders.FollowDetail;
 
         // Wherever headers are logged, these keep their name and lose their value, compared ignoring case.
         public IReadOnlyCollection<string> RedactedHeaders { get; init; } = Array.Empty<string>();
+
+        // In characters, for each of the two bodies: a sink that caps the size of an event drops the whole event, status code included, over one long body.
+        public int? MaxBodyLength
+        {
+            get => _maxBodyLength;
+            init
+            {
+                if (value < 0)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(MaxBodyLength), value, "The length cannot be negative.");
+                }
+
+                _maxBodyLength = value;
+            }
+        }
     }
 }

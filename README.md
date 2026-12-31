@@ -40,4 +40,15 @@ services.AddHttpClient<IMyApiService, MyApiService>()
 
 `Set-Cookie` is never logged, and `RedactedHeaders` is empty by default.
 
+Bodies are logged whole by default. `MaxBodyLength` cuts each of them to that many characters and appends the original length, as in `... [truncated, 5242880 characters in total]`. It changes only what is logged, never the request sent or the response returned.
+
+Set it on a client that uploads files or reads long pages: a sink that caps the size of an event drops the whole event, status code included. The Seq sink caps it at 256 KB, and an event carries both bodies, with quotes and backslashes escaped:
+
+```csharp
+services.AddHttpClient<IMyApiService, MyApiService>()
+    .AddLogging(new LoggingHandlerOptions { MaxBodyLength = 50_000 });
+```
+
+A cut body may still start with a secret: `MaxBodyLength` limits the size, `HttpLogDetail` decides whether a body is logged.
+
 A handler built by hand takes the same options: `new LoggingHandler(logger, options)`.

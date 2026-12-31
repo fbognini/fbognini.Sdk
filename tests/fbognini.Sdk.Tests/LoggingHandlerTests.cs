@@ -48,6 +48,7 @@ public class LoggingHandlerTests
             var response = new HttpResponseMessage(statusCode)
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json"),
+                RequestMessage = request,
             };
             response.Headers.Add("x-response-token", "response-secret");
             configure?.Invoke(response);
@@ -229,6 +230,74 @@ public class LoggingHandlerTests
         Assert.Equal("response-secret", headers["x-response-token"]);
         Assert.DoesNotContain("request-secret", Everything(logger));
         Assert.Contains("x-request-token:[redacted]", Everything(logger));
+    }
+
+    [Fact]
+    public async Task Default_LogsALongBodyWhole()
+    {
+        var body = new string('a', 1_000_000);
+
+        var logger = await Send(null, new StubHandler(HttpStatusCode.OK, body));
+
+        Assert.Equal(body, logger.Entries[1].Scope["RawResponse"]);
+    }
+
+    [Fact]
+    public async Task MaxBodyLength_CutsBothBodiesAndSaysHowLongTheyWere()
+    {
+        var logger = await Send(new LoggingHandlerOptions { MaxBodyLength = 10 }, new StubHandler(HttpStatusCode.BadRequest, "{\"error\":\"document rejected\"}"));
+
+        Assert.Equal("{\"phone\":\"... [truncated, 22 characters in total]", logger.Entries[0].Scope["RawRequest"]);
+        var response = logger.Entries[1];
+        Assert.Equal("{\"phone\":\"... [truncated, 22 characters in total]", response.Scope["RawRequest"]);
+        Assert.Equal("{\"error\":\"... [truncated, 29 characters in total]", response.Scope["RawResponse"]);
+        Assert.Equal(400, response.Scope["StatusCode"]);
+    }
+
+    [Fact]
+    public async Task MaxBodyLength_KeepsABodyOfExactlyThatLength()
+    {
+        var logger = await Send(new LoggingHandlerOptions { MaxBodyLength = 9 }, new StubHandler(HttpStatusCode.OK, "{\"id\":42}"));
+
+        Assert.Equal("{\"id\":42}", logger.Entries[1].Scope["RawResponse"]);
+    }
+
+    [Fact]
+    public async Task MaxBodyLength_NeverSplitsASurrogatePair()
+    {
+        var logger = await Send(new LoggingHandlerOptions { MaxBodyLength = 2 }, new StubHandler(HttpStatusCode.OK, "a\U0001F600b"));
+
+        Assert.Equal("a... [truncated, 4 characters in total]", logger.Entries[1].Scope["RawResponse"]);
+    }
+
+    [Fact]
+    public async Task MaxBodyLength_CutsTheBodyOfAFailureToo()
+    {
+        var logger = await Send(new LoggingHandlerOptions(HttpLogDetail.FailureBody) { MaxBodyLength = 0 }, new StubHandler(HttpStatusCode.BadRequest, "{}"));
+
+        Assert.Null(logger.Entries[1].Scope["RawRequest"]);
+        Assert.Equal("... [truncated, 2 characters in total]", logger.Entries[1].Scope["RawResponse"]);
+    }
+
+    [Fact]
+    public async Task MaxBodyLength_LeavesTheRequestSentAndTheResponseReturnedWhole()
+    {
+        const string sent = "{\"file\":\"a long document\"}";
+        const string returned = "{\"id\":\"a long answer\"}";
+        string? received = null;
+        var inner = new StubHandler(HttpStatusCode.OK, returned, response => received = response.RequestMessage?.Content?.ReadAsStringAsync().GetAwaiter().GetResult());
+        using var client = new HttpClient(new LoggingHandler(new CapturingLogger(), new LoggingHandlerOptions { MaxBodyLength = 5 }) { InnerHandler = inner });
+
+        using var response = await client.PostAsync(Url, new StringContent(sent));
+
+        Assert.Equal(sent, received);
+        Assert.Equal(returned, await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public void MaxBodyLength_RefusesANegativeLength()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new LoggingHandlerOptions { MaxBodyLength = -1 });
     }
 
     [Fact]

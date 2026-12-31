@@ -85,7 +85,7 @@ namespace fbognini.Sdk.Handlers
                 Method = request.Method.Method,
                 Query = full ? request.RequestUri!.OriginalString : WithoutQueryString(request.RequestUri!.OriginalString),
                 RequestDate = DateTime.UtcNow,
-                RawRequest = full ? await GetRawRequest(request.Content) : null,
+                RawRequest = full ? Truncate(await GetRawRequest(request.Content)) : null,
                 RequestHeaders = full ? GetHeaders(request.Headers) : null,
             };
 
@@ -114,7 +114,7 @@ namespace fbognini.Sdk.Handlers
 
                 if (ShouldLogResponseBody(message.IsSuccessStatusCode) && !string.IsNullOrWhiteSpace(loggingPropertys.ContentType) && SerializableContentType.Any(ct => loggingPropertys.ContentType.Contains(ct)))
                 {
-                    loggingPropertys.RawResponse = await message.Content.ReadAsStringAsync(cancellationToken);
+                    loggingPropertys.RawResponse = Truncate(await message.Content.ReadAsStringAsync(cancellationToken));
                 }
 
                 if (full)
@@ -190,6 +190,18 @@ namespace fbognini.Sdk.Handlers
                 HttpLogDetail.FailureBody => !isSuccessStatusCode,
                 _ => false,
             };
+        }
+
+        private string? Truncate(string? body)
+        {
+            if (body == null || _options.MaxBodyLength is not { } length || body.Length <= length)
+            {
+                return body;
+            }
+
+            // A cut between the two halves of a surrogate pair would leave an invalid string.
+            var end = length > 0 && char.IsHighSurrogate(body[length - 1]) ? length - 1 : length;
+            return $"{body[..end]}... [truncated, {body.Length} characters in total]";
         }
 
         private static string WithoutQueryString(string url)
