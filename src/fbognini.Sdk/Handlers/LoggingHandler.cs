@@ -119,7 +119,11 @@ namespace fbognini.Sdk.Handlers
 
                 if (full)
                 {
-                    loggingPropertys.ResponseHeaders = LoggingHandler.GetHeaders(message.Headers);
+                    loggingPropertys.ResponseHeaders = GetHeaders(message.Headers);
+                }
+                else if (!message.IsSuccessStatusCode && _options.Headers == HttpLogHeaders.FailedResponses)
+                {
+                    loggingPropertys.ResponseHeaders = GetFailedResponseHeaders(message);
                 }
 
                 var level = message.IsSuccessStatusCode ? LogLevel.Information : LogLevel.Warning;
@@ -216,7 +220,33 @@ namespace fbognini.Sdk.Handlers
             return null;
         }
 
-        private static List<KeyValuePair<string, string>> GetHeaders(HttpHeaders httpHeaders)
+        // GetHeaders drops every header named like a property of the typed collection, ETag and Location among them, and the content headers are a collection of their own.
+        private List<KeyValuePair<string, string>> GetFailedResponseHeaders(HttpResponseMessage message)
+        {
+            var headers = GetHeaders(message.Headers);
+            foreach (var name in new[] { "ETag", "Location" })
+            {
+                if (message.Headers.TryGetValues(name, out var values))
+                {
+                    headers.AddRange(values.Select(value => Redact(name, name == "Location" ? WithoutQueryString(value) : value)));
+                }
+            }
+
+            if (message.Content.Headers.TryGetValues("Last-Modified", out var lastModified))
+            {
+                headers.AddRange(lastModified.Select(value => Redact("Last-Modified", value)));
+            }
+
+            return headers;
+        }
+
+        private KeyValuePair<string, string> Redact(string name, string value)
+        {
+            var redacted = _options.RedactedHeaders.Any(x => string.Equals(x, name, StringComparison.OrdinalIgnoreCase));
+            return new KeyValuePair<string, string>(name, redacted ? "[redacted]" : value);
+        }
+
+        private List<KeyValuePair<string, string>> GetHeaders(HttpHeaders httpHeaders)
         {
             var baseHeaders = httpHeaders.GetType().GetProperties().Select(x => x.Name!).ToList();
             baseHeaders.Add("X-AspNet-Version");
@@ -231,7 +261,7 @@ namespace fbognini.Sdk.Handlers
             var headers = httpHeaders
                 .Where(x => baseHeaders.Contains(x.Key) == false && x.Key.StartsWith("Access-Control") == false).ToList();
 
-            return headers.SelectMany(x => x.Value, (header, value) => new KeyValuePair<string, string>(header.Key, value)).ToList();
+            return headers.SelectMany(x => x.Value, (header, value) => Redact(header.Key, value)).ToList();
         }
 
     }

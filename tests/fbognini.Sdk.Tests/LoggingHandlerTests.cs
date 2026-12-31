@@ -38,7 +38,7 @@ public class LoggingHandlerTests
         }
     }
 
-    private sealed class StubHandler(HttpStatusCode statusCode, string body) : HttpMessageHandler
+    private sealed class StubHandler(HttpStatusCode statusCode, string body, Action<HttpResponseMessage>? configure = null) : HttpMessageHandler
     {
         public bool Called { get; private set; }
 
@@ -50,8 +50,24 @@ public class LoggingHandlerTests
                 Content = new StringContent(body, Encoding.UTF8, "application/json"),
             };
             response.Headers.Add("x-response-token", "response-secret");
+            configure?.Invoke(response);
             return Task.FromResult(response);
         }
+    }
+
+    private static void WithDiagnosticHeaders(HttpResponseMessage response)
+    {
+        response.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v42\"");
+        response.Headers.Location = new Uri("https://api.example.com/login?session=secret");
+        response.Headers.Add("Retry-After", "120");
+        response.Headers.Add("x-request-id", "req-7");
+        response.Content.Headers.LastModified = new DateTimeOffset(2026, 11, 18, 18, 45, 15, TimeSpan.Zero);
+    }
+
+    private static Dictionary<string, string> ResponseHeaders(LoggedEntry entry)
+    {
+        var headers = Assert.IsAssignableFrom<IEnumerable<KeyValuePair<string, string>>>(entry.Scope["ResponseHeaders"]);
+        return headers.ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
     }
 
     private sealed class ThrowingHandler : HttpMessageHandler
@@ -162,6 +178,57 @@ public class LoggingHandlerTests
         Assert.Equal(2, logger.Entries.Count);
         Assert.Null(logger.Entries[1].Scope["RawResponse"]);
         Assert.DoesNotContain("IT01234567890", Everything(logger));
+    }
+
+    [Theory]
+    [InlineData(HttpLogDetail.FailureBody)]
+    [InlineData(HttpLogDetail.Metadata)]
+    public async Task FailedResponses_LogsTheResponseHeadersOfAFailedCall_WithoutQueryStringsAndRedacted(HttpLogDetail detail)
+    {
+        var options = new LoggingHandlerOptions(detail)
+        {
+            Headers = HttpLogHeaders.FailedResponses,
+            RedactedHeaders = new[] { "X-Response-Token" },
+        };
+
+        var logger = await Send(options, new StubHandler(HttpStatusCode.NotModified, string.Empty, WithDiagnosticHeaders));
+
+        var response = logger.Entries[1];
+        var headers = ResponseHeaders(response);
+        Assert.Equal("\"v42\"", headers["ETag"]);
+        Assert.Equal("https://api.example.com/login", headers["Location"]);
+        Assert.Equal("120", headers["Retry-After"]);
+        Assert.Equal("req-7", headers["x-request-id"]);
+        Assert.Equal("Wed, 18 Nov 2026 18:45:15 GMT", headers["Last-Modified"]);
+        Assert.Equal("[redacted]", headers["x-response-token"]);
+        Assert.Null(response.Scope["RequestHeaders"]);
+        Assert.DoesNotContain("secret", Everything(logger));
+    }
+
+    [Fact]
+    public async Task FailedResponses_LogsNoHeadersForASuccessfulCall()
+    {
+        var options = new LoggingHandlerOptions(HttpLogDetail.FailureBody) { Headers = HttpLogHeaders.FailedResponses };
+
+        var logger = await Send(options, new StubHandler(HttpStatusCode.OK, "{}", WithDiagnosticHeaders));
+
+        Assert.Null(logger.Entries[1].Scope["ResponseHeaders"]);
+        Assert.DoesNotContain("secret", Everything(logger));
+    }
+
+    [Fact]
+    public async Task Full_KeepsItsHeaders_AndRedactsTheConfiguredOnes()
+    {
+        var options = new LoggingHandlerOptions { RedactedHeaders = new[] { "x-request-token" } };
+
+        var logger = await Send(options, new StubHandler(HttpStatusCode.NotModified, string.Empty, WithDiagnosticHeaders));
+
+        var headers = ResponseHeaders(logger.Entries[1]);
+        Assert.False(headers.ContainsKey("ETag"));
+        Assert.False(headers.ContainsKey("Location"));
+        Assert.Equal("response-secret", headers["x-response-token"]);
+        Assert.DoesNotContain("request-secret", Everything(logger));
+        Assert.Contains("x-request-token:[redacted]", Everything(logger));
     }
 
     [Fact]

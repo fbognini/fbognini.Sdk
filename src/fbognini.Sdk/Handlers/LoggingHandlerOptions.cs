@@ -20,8 +20,22 @@ namespace fbognini.Sdk.Handlers
         FailuresOnly,
     }
 
+    public enum HttpLogHeaders
+    {
+        // Request and response headers only with HttpLogDetail.Full.
+        FollowDetail,
+
+        // Also the response headers of a non-success call, whatever the detail: a 304, a 429 or a redirect to a login page is often explained only there.
+        FailedResponses,
+    }
+
     public sealed record LoggingHandlerOptions(HttpLogDetail Detail = HttpLogDetail.Full, HttpLogCalls Calls = HttpLogCalls.All)
     {
         public static LoggingHandlerOptions Default { get; } = new();
+
+        public HttpLogHeaders Headers { get; init; } = HttpLogHeaders.FollowDetail;
+
+        // Wherever headers are logged, these keep their name and lose their value, compared ignoring case.
+        public IReadOnlyCollection<string> RedactedHeaders { get; init; } = Array.Empty<string>();
     }
 }

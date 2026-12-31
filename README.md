@@ -22,4 +22,22 @@ services.AddHttpClient<IMyApiService, MyApiService>()
 | `All` (default) | Every call, before and after |
 | `FailuresOnly` | Non-success responses, exceptions and timeouts |
 
+Headers are logged with `Full` only. `Headers` also logs the response headers of a failed call at any detail, and `RedactedHeaders` keeps a header's name and replaces its value wherever headers are logged:
+
+```csharp
+services.AddHttpClient<IMyApiService, MyApiService>()
+    .AddLogging(new LoggingHandlerOptions(HttpLogDetail.FailureBody)
+    {
+        Headers = HttpLogHeaders.FailedResponses,
+        RedactedHeaders = new[] { "x-session-token" },
+    });
+```
+
+| `HttpLogHeaders` | Logged |
+| --- | --- |
+| `FollowDetail` (default) | Request and response headers with `Full` only |
+| `FailedResponses` | Also the response headers of a non-success call: custom headers, `Retry-After`, `WWW-Authenticate`, `ETag`, `Last-Modified` and `Location` without its query string |
+
+`Set-Cookie` is never logged, and `RedactedHeaders` is empty by default.
+
 A handler built by hand takes the same options: `new LoggingHandler(logger, options)`.
